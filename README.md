@@ -88,6 +88,18 @@ Confirm payments in the admin (`/#staff`), in the **Payments** panel:
 
 Never confirm from a screenshot or an SMS. Only trust your bank account.
 
+## Card payments with Yoco
+
+Buyers who choose "Pay by card" are sent to Yoco's secure checkout page (we never see card details). When the payment succeeds, Yoco calls `POST /api/payments/yoco/webhook` and the order is confirmed automatically. Bank transfer stays available as a backup. Buyers are offered whichever methods are set up in `.env`.
+
+Setup:
+1. Create a Yoco profile, then in the Yoco Portal open **Selling Online > Payment Gateway** and copy the **test** secret key into `YOCO_SECRET_KEY`.
+2. Put your site's public https address in `PUBLIC_URL` (no slash at the end). Yoco can only reach a public https address, so use your hosted site, or a tunnel tool while testing.
+3. Run `npm run yoco:webhook` once. It registers the webhook with Yoco and prints a secret. Put it in `.env` as `YOCO_WEBHOOK_SECRET` and restart. Yoco shows it only once.
+4. Test with a Yoco test card from their developer docs. When happy, swap in your live key and register the webhook again.
+
+Safety built in: webhooks are accepted only with a valid signature and a fresh timestamp, events for checkouts we did not create are ignored, a payment smaller than the order is not confirmed, and repeated deliveries do nothing twice. If a card payment arrives after the tickets sold out, the order shows in the admin as "PAID but sold out: refund needed" so you can refund it in the Yoco Portal.
+
 ## Before you go live
 
 1. **Real payments.** Pick a provider (PayFast, Peach Payments, Ozow). Create the payment when the order is made, and when the provider's webhook confirms it (verify the signature), call `markOrderPaid(orderId, providerRef)` from `src/orders.js`. Then set `PAYMENTS_MODE=live` to switch off the demo route.

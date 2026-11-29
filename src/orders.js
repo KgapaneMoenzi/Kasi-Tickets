@@ -163,10 +163,11 @@ const QTY = `(SELECT count(*)::int FROM tickets WHERE order_id = o.id)`;
 export async function getOrder(id) {
   const { rows } = await q(
     `SELECT o.status, o.reference, o.payment_method AS "paymentMethod", o.total_cents AS "totalCents",
-            o.created_at AS "createdAt", ${TITLE} AS title, ${QTY} AS qty
+            o.created_at AS "createdAt", o.checkout_url AS "checkoutUrl", ${TITLE} AS title, ${QTY} AS qty
      FROM orders o WHERE o.id = $1`, [id]);
   if (!rows.length) throw new HttpError(404, 'Order not found.');
   const o = rows[0];
+  if (o.status !== 'pending') delete o.checkoutUrl;
   if (o.status === 'pending' && o.reference) {
     o.bank = bankDetails();
     o.expiresAt = new Date(new Date(o.createdAt).getTime() + EFT_HOLD_HOURS * 3_600_000);
@@ -177,10 +178,11 @@ export async function getOrder(id) {
 /** Bank transfer orders waiting for money (plus ones that expired in the last 3 days) */
 export const listPendingOrders = async () => (await q(
   `SELECT o.id, o.reference, o.buyer_name AS "buyerName", o.buyer_phone AS "buyerPhone",
-          o.total_cents AS "totalCents", o.status, o.created_at AS "createdAt", ${TITLE} AS title, ${QTY} AS qty
+          o.total_cents AS "totalCents", o.status, o.created_at AS "createdAt", (o.payment_ref IS NOT NULL) AS paid, ${TITLE} AS title, ${QTY} AS qty
    FROM orders o
-   WHERE o.payment_method = 'Bank transfer'
-     AND (o.status = 'pending' OR (o.status = 'failed' AND o.created_at > now() - interval '3 days'))
+   WHERE (o.payment_method = 'Bank transfer'
+          AND (o.status = 'pending' OR (o.status = 'failed' AND o.created_at > now() - interval '3 days')))
+      OR (o.status = 'failed' AND o.payment_ref IS NOT NULL)
    ORDER BY o.created_at`)).rows;
 
 /**
@@ -208,4 +210,18 @@ export async function matchStatement(rows, apply) {
     }
   }
   return out;
+}
+
+/** Cancel one unpaid order and put its tickets back on sale (used when the card checkout cannot be created) */
+export async function failOrder(orderId) {
+  await tx(async (c) => {
+    const r = await c.query(`UPDATE orders SET status = 'failed' WHERE id = $1 AND status = 'pending' RETURNING id`, [orderId]);
+    if (!r.rowCount) return;
+    await c.query(
+      `UPDATE ticket_types tt SET sold = tt.sold - x.n
+       FROM (SELECT ticket_type_id, count(*)::int AS n FROM tickets
+             WHERE order_id = $1 AND status = 'reserved' GROUP BY ticket_type_id) x
+       WHERE tt.id = x.ticket_type_id`, [orderId]);
+    await c.query(`UPDATE tickets SET status = 'void' WHERE order_id = $1 AND status = 'reserved'`, [orderId]);
+  });
 }

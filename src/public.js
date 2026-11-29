@@ -2,7 +2,8 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { q } from './db.js';
 import { listEvents } from './events.js';
-import { createOrder, markOrderPaid, getOrderTickets, getOrder, bankDetails } from './orders.js';
+import { createOrder, markOrderPaid, getOrderTickets, getOrder, bankDetails, failOrder } from './orders.js';
+import { activeMethods, isDemo, startCardCheckout } from './payments.js';
 import { HttpError, isUuid, text, int, phone } from './util.js';
 
 const r = Router();
@@ -14,7 +15,7 @@ r.get('/meta', async (_req, res) => {
     q('SELECT id, name FROM categories ORDER BY name'),
     q('SELECT id, name FROM areas ORDER BY name'),
   ]);
-  res.json({ categories: c.rows, areas: a.rows, feeCents: Number(process.env.FEE_CENTS ?? 600), paymentsMode: process.env.PAYMENTS_MODE ?? 'demo' });
+  res.json({ categories: c.rows, areas: a.rows, feeCents: Number(process.env.FEE_CENTS ?? 600), paymentsMode: isDemo() ? 'demo' : 'live', methods: activeMethods() });
 });
 
 r.get('/events', async (req, res) => {
@@ -33,8 +34,6 @@ r.get('/events/:id', async (req, res) => {
   res.json(ev);
 });
 
-// Real mode accepts bank transfers only. Demo mode also allows the fake methods for testing.
-const METHODS = process.env.PAYMENTS_MODE === 'demo' ? ['Card', 'Instant EFT', 'Cash voucher', 'Bank transfer'] : ['Bank transfer'];
 
 // Step 1: reserve tickets. Holds them for 15 minutes while the buyer pays.
 r.post('/orders', orderLimit, async (req, res) => {
@@ -51,7 +50,7 @@ r.post('/orders', orderLimit, async (req, res) => {
   const items = [...merged].map(([ticketTypeId, qty]) => ({ ticketTypeId, qty }));
   if (items.reduce((a, i) => a + i.qty, 0) > 8) throw new HttpError(400, 'You can buy at most 8 tickets per order.');
 
-  const paymentMethod = METHODS.includes(b.paymentMethod) ? b.paymentMethod : (() => { throw new HttpError(400, 'Choose a payment method.'); })();
+  const paymentMethod = activeMethods().includes(b.paymentMethod) ? b.paymentMethod : (() => { throw new HttpError(400, 'Choose a payment method.'); })();
   const order = await createOrder({
     eventId: b.eventId, items,
     buyerName: text(b.buyerName, 'Name', { min: 2, max: 80 }),
@@ -59,6 +58,10 @@ r.post('/orders', orderLimit, async (req, res) => {
     paymentMethod,
   });
   if (order.reference) order.bank = bankDetails();
+  if (!isDemo() && paymentMethod === 'Card' && order.status === 'pending') {
+    try { order.checkoutUrl = await startCardCheckout({ orderId: order.orderId, totalCents: order.totalCents, eventId: b.eventId }); }
+    catch (e) { await failOrder(order.orderId); throw e; } // put the tickets back on sale
+  }
   res.status(201).json(order);
 });
 

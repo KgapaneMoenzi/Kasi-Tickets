@@ -71,3 +71,8 @@ ALTER TABLE events ADD COLUMN IF NOT EXISTS poster text;
 -- Bank transfer (EFT) reference the buyer must use
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS reference text;
 CREATE UNIQUE INDEX IF NOT EXISTS orders_reference_idx ON orders (reference) WHERE reference IS NOT NULL;
+
+-- Yoco card payments
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS checkout_id text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS checkout_url text;
+CREATE UNIQUE INDEX IF NOT EXISTS orders_checkout_idx ON orders (checkout_id) WHERE checkout_id IS NOT NULL;
