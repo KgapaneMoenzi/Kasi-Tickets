@@ -77,6 +77,15 @@ Admin (send `Authorization: Bearer <token>`)
 - **Unpaid holds expire** after 15 minutes and the tickets go back on sale.
 - Rate limits on login and ordering, input validation, CORS locked to `ALLOWED_ORIGINS`.
 
+## Roles: main admin and organisers
+
+- **Main admin (you):** logs in at `/#staff` with just `ADMIN_PASSWORD` (leave the email empty). Sees everything: all events and sales, payments and bank statement import, categories and areas, and the **Organisers** panel.
+- **Organiser (a tavern or venue):** logs in at `/#staff` with their email and password. Sees and edits only their own events and sales, and can scan tickets for their own events. They cannot see payments, other organisers, or change categories and areas.
+
+Organiser accounts are **invite-only**. In the Organisers panel, enter a name and email and click **Create organiser**. A temporary password is shown once, so send it to them privately. You can **suspend** an organiser (they are locked out immediately), reactivate them, or issue a **new password** if they forget it. Organisers can change their own password after logging in. Events you created before this feature belong to "Kasi Tickets" (you).
+
+Money from all events still lands in your account, so keep records of what you owe each organiser. Passwords are stored hashed (scrypt), never in plain text. Login is limited to 10 attempts per 15 minutes per address.
+
 ## Taking payments by bank transfer (EFT, no payment provider)
 
 Set `PAYMENTS_MODE=eft` and fill in the `BANK_*` lines in `.env`. At checkout the buyer gets your bank details and a unique reference like `KT482913`, pays from their banking app, and their order waits as "pending". Tickets are held for `EFT_HOLD_HOURS` (default 12).

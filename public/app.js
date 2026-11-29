@@ -13,7 +13,7 @@ let j={};try{j=await r.json()}catch(e){}
 if(!r.ok){if(r.status===401&&path!=="/admin/login"){try{sessionStorage.removeItem(TOK)}catch(e){}}throw new Error(j.error||"Something went wrong. Please try again.")}
 return j}
 const sast=iso=>{const s=new Date(new Date(iso).getTime()+72e5).toISOString();return[s.slice(0,10),s.slice(11,16)]};
-const norm=(e,i)=>{const[d,tm]=sast(e.startsAt);return{id:e.id,t:e.title,act:e.featuring||"",cat:e.category,area:e.area,venue:e.venue,d,tm,desc:e.description,img:e.poster||"",c:COLS[i%4],status:e.status,tiers:e.tiers.map(t=>({id:t.id,n:t.name,p:t.priceCents/100,rem:t.remaining,cap:t.capacity,sold:t.sold}))}};
+const norm=(e,i)=>{const[d,tm]=sast(e.startsAt);return{id:e.id,t:e.title,act:e.featuring||"",cat:e.category,area:e.area,venue:e.venue,d,tm,desc:e.description,img:e.poster||"",c:COLS[i%4],status:e.status,organiser:e.organiser||"",tiers:e.tiers.map(t=>({id:t.id,n:t.name,p:t.priceCents/100,rem:t.remaining,cap:t.capacity,sold:t.sold}))}};
 async function load(admin){const[m,ev]=await Promise.all([api("/meta"),api(admin?"/admin/events":"/events")]);
 S.catObjs=m.categories;S.areaObjs=m.areas;S.cats=m.categories.map(c=>c.name);S.areas=m.areas.map(a=>a.name);FEE=m.feeCents/100;S.mode=m.paymentsMode;S.methods=m.methods||[];S.events=ev.map(norm)}
 const EV=()=>S.events;
@@ -103,16 +103,18 @@ document.getElementById("app").innerHTML=`<div class="big"><h2>My tickets</h2><p
 return `<div class="pass"><div class="ph" style="${bg(ev)}"><h3>${esc(t.t)}</h3></div><div class="pb"><div><small>Date</small><b>${dt(t.d).toLocaleDateString("en-ZA",{weekday:"short",day:"numeric",month:"short"})}</b></div><div><small>Starts</small><b>${t.tm}</b></div><div style="grid-column:1/-1"><small>Venue</small><b>${esc(t.venue)}</b></div><div><small>Ticket</small><b>${esc(t.tier)}</b></div><div><small>Holder</small><b>${esc(t.name)}</b></div></div><div class="perf"></div>
 <div class="pq"><div class="qr">${qr(t.code)}</div><div class="code">${t.code}</div><p style="margin:8px 0 14px">${t.used?'<span class="badge" style="background:var(--pink)">Already used</span>':'<span class="badge">Valid for entry</span>'}</p><a class="btn alt" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(t.t+" is on "+t.d+". Get your ticket: "+link)}">Invite a friend on WhatsApp</a></div></div>`}).join(""):P?"":`<div class="empty"><h3>No tickets yet</h3><p>Pick an event and your tickets will show up here.</p><a class="btn" href="#home">Browse events</a></div>`)+`<div style="height:50px"></div>`}
 function admin(){
+const su=S.me.role==="admin";
 const tk=S.events.reduce((a,e)=>a+e.tiers.reduce((x,t)=>x+t.sold,0),0),sales=S.events.reduce((a,e)=>a+e.tiers.reduce((x,t)=>x+t.sold*t.p,0),0);
 const sp=(h,k,ph)=>`<div class="panel" style="margin-bottom:18px"><h3>${h}</h3><div id="l${k}" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"></div><div class="search"><input id="n${k}" placeholder="${ph}" aria-label="${ph}"><button class="btn alt" type="button" data-add="${k}" style="padding:10px 16px">Add</button></div></div>`;
-document.getElementById("app").innerHTML=`<div class="big"><h2>Admin</h2><p class="lead">You decide the categories, areas and events. Everything is saved in your database.</p><a class="btn" href="#scan" style="margin-right:10px">Open gate scanner</a><button class="btn alt" id="lo" type="button">Log out</button></div>
+document.getElementById("app").innerHTML=`<div class="big"><h2>${su?"Admin":esc(S.me.name)}</h2><p class="lead">${su?"You decide the categories, areas, organisers and events. Everything is saved in your database.":"Create and manage your events. You only see your own events and sales."}</p><a class="btn" href="#scan" style="margin-right:10px">Open gate scanner</a><button class="btn alt" id="lo" type="button">Log out</button></div>
 <div class="stats"><div class="stat"><b>${S.events.length}</b>Events</div><div class="stat"><b>${tk}</b>Tickets sold</div><div class="stat"><b>${fmt(sales)}</b>Ticket sales</div></div>
-<div class="panel" id="pay" style="margin-bottom:24px"></div>
-<div class="org"><div>${sp("Categories","cats","New category, like Pool party")}${sp("Areas","areas","New area, like Sandton")}<p class="err" id="e0"></p></div>
+${su?`<div class="panel" id="pay" style="margin-bottom:24px"></div><div class="panel" id="orgs" style="margin-bottom:24px"></div>`:""}
+<div class="org" ${su?"":'style="grid-template-columns:1fr"'}>${su?`<div>${sp("Categories","cats","New category, like Pool party")}${sp("Areas","areas","New area, like Sandton")}<p class="err" id="e0"></p></div>`:`<p class="err" id="e0"></p>`}
 <div class="panel"><h3>New event</h3><form class="f" id="fm" novalidate>
 <label>Event name<input name="t"></label>
 <label>Featuring (celebrity or act, optional)<input name="act"></label>
 <div class="two"><label>Category<select name="cat" id="fc"></select></label><label>Area<select name="area" id="fa"></select></label></div>
+${su?`<label>Organiser<select name="org" id="fo"><option value="">Kasi Tickets (you)</option></select></label>`:""}
 <label>Venue<input name="venue"></label>
 <div class="two"><label>Date<input type="date" name="d"></label><label>Start time<input type="time" name="tm" value="18:00"></label></div>
 <label>About the night (optional)<input name="desc"></label>
@@ -120,15 +122,16 @@ document.getElementById("app").innerHTML=`<div class="big"><h2>Admin</h2><p clas
 <b>Ticket types</b>
 ${[0,1,2].map(i=>`<div class="two" style="grid-template-columns:1.4fr 1fr 1fr"><input name="tn${i}" placeholder="${i?"Optional type":"Type name"}" aria-label="Ticket type ${i+1} name" ${i?"":'value="General"'}><input name="tp${i}" type="number" min="0" inputmode="numeric" placeholder="Price R" aria-label="Ticket type ${i+1} price"><input name="tc${i}" type="number" min="1" inputmode="numeric" placeholder="Tickets" aria-label="Ticket type ${i+1} quantity"></div>`).join("")}
 <p class="err" id="er"></p><button class="btn" type="submit" id="sb">Publish event</button></form></div></div>
-<h2 style="margin-top:34px">Your events</h2><p class="err" id="e1"></p><div class="grid" id="evs" style="padding-bottom:60px"></div>`;
+<h2 style="margin-top:34px">${su?"All events":"Your events"}</h2><p class="err" id="e1"></p><div class="grid" id="evs" style="padding-bottom:30px"></div>
+${su?"":`<div class="panel" style="max-width:420px;margin-bottom:60px"><h3>Change password</h3><form class="f" id="pf"><label>Current password<input type="password" name="cur" autocomplete="current-password"></label><label>New password (8 or more characters)<input type="password" name="nw" autocomplete="new-password"></label><p class="err" id="pe2"></p><button class="btn" type="submit">Change password</button></form></div>`}`;
 const obj=k=>k==="cats"?S.catObjs:S.areaObjs;
-const lst=()=>{["cats","areas"].forEach(k=>{document.getElementById("l"+k).innerHTML=obj(k).length?obj(k).map(v=>`<span class="tg">${esc(v.name)}<button type="button" aria-label="Remove ${esc(v.name)}" data-k="${k}" data-id="${v.id}">×</button></span>`).join(""):`<span class="note">None yet. Add your first below.</span>`});
+const lst=()=>{["cats","areas"].forEach(k=>{const el=document.getElementById("l"+k);if(el)el.innerHTML=obj(k).length?obj(k).map(v=>`<span class="tg">${esc(v.name)}<button type="button" aria-label="Remove ${esc(v.name)}" data-k="${k}" data-id="${v.id}">×</button></span>`).join(""):`<span class="note">None yet. Add your first below.</span>`});
 const fill=(id,k)=>{const el=document.getElementById(id),cur=el.value;el.innerHTML=obj(k).map(v=>`<option value="${v.id}">${esc(v.name)}</option>`).join("");if(cur)el.value=cur};fill("fc","cats");fill("fa","areas")};
 const evl=()=>{document.getElementById("evs").innerHTML=S.events.length?S.events.map(e=>{let n=0,cap=0,rev=0;e.tiers.forEach(t=>{n+=t.sold;cap+=t.cap;rev+=t.sold*t.p});const x=e.status==="cancelled";
-return `<div class="panel"><a href="#event-${e.id}"><b>${esc(e.t)}</b></a>${x?` <span class="low">Cancelled</span>`:""}${e.act?`<div>Featuring ${esc(e.act)}</div>`:""}<div class="meta">${dt(e.d).toLocaleDateString("en-ZA",{day:"numeric",month:"short",year:"numeric"})}, ${esc(e.venue)}, ${esc(e.area)}</div><div class="row"><span>${n} of ${cap} sold</span><span>${fmt(rev)}</span></div><div class="bar"><i style="width:${cap?Math.round(n/cap*100):0}%"></i></div>
+return `<div class="panel"><a href="#event-${e.id}"><b>${esc(e.t)}</b></a>${x?` <span class="low">Cancelled</span>`:""}${e.act?`<div>Featuring ${esc(e.act)}</div>`:""}<div class="meta">${dt(e.d).toLocaleDateString("en-ZA",{day:"numeric",month:"short",year:"numeric"})}, ${esc(e.venue)}, ${esc(e.area)}${su?`<br>Organiser: ${esc(e.organiser||"Kasi Tickets")}`:""}</div><div class="row"><span>${n} of ${cap} sold</span><span>${fmt(rev)}</span></div><div class="bar"><i style="width:${cap?Math.round(n/cap*100):0}%"></i></div>
 <div style="display:flex;gap:8px;margin-top:12px"><button class="btn alt" type="button" data-st="${e.id}" data-to="${x?"published":"cancelled"}" style="padding:8px 14px">${x?"Reopen":"Cancel event"}</button><button class="btn alt" type="button" data-del="${e.id}" style="padding:8px 14px">Delete</button></div></div>`}).join(""):`<div class="empty" style="grid-column:1/-1"><p>No events yet. Fill in the form to publish your first one.</p></div>`};
 const re=async()=>{await load(true);lst();evl()};
-document.getElementById("lo").onclick=()=>{try{sessionStorage.removeItem(TOK)}catch(x){}location.hash="home"};
+document.getElementById("lo").onclick=()=>{try{sessionStorage.removeItem(TOK)}catch(x){}S.me=null;location.hash="home"};
 document.getElementById("app").onclick=async ev=>{const b=ev.target.closest("button");if(!b||b.id==="lo"||b.id==="sb")return;
 const E=document.getElementById(b.dataset.del||b.dataset.st?"e1":"e0");E.textContent="";
 try{
@@ -141,19 +144,32 @@ document.getElementById("fm").onsubmit=async ev=>{ev.preventDefault();const f=Ob
 if(f.t.trim().length<3)return er.textContent="Give the event a name.";
 if(!f.venue.trim())return er.textContent="Add the venue.";
 if(!f.d||f.d<new Date().toISOString().slice(0,10))return er.textContent="Choose a date in the future.";
-if(!f.cat||!f.area)return er.textContent="Add at least one category and one area first.";
+if(!f.cat||!f.area)return er.textContent=su?"Add at least one category and one area first.":"No categories or areas are set up yet. Ask the main admin.";
 const tiers=[];for(let i=0;i<3;i++){const n=f["tn"+i].trim(),p=f["tp"+i],c=f["tc"+i];if(!n&&p===""&&c==="")continue;if(!n||p===""||+p<0||!(+c>=1))return er.textContent="Complete ticket type "+(i+1)+": name, price (0 is free) and number of tickets.";tiers.push({name:n,priceCents:Math.round(+p*100),capacity:+c})}
 if(!tiers.length)return er.textContent="Add at least one ticket type.";
 sb.disabled=true;sb.textContent="Publishing";
 try{const file=document.getElementById("im").files[0];let poster;if(file){try{poster=await shrink(file)}catch(x){throw new Error("That image could not be read. Try a JPG or PNG.")}}
-await api("/admin/events",{method:"POST",body:{title:f.t.trim(),featuring:f.act.trim(),description:f.desc.trim(),categoryId:+f.cat,areaId:+f.area,venue:f.venue.trim(),startsAt:f.d+"T"+f.tm+":00+02:00",tiers,poster}});
+await api("/admin/events",{method:"POST",body:{title:f.t.trim(),featuring:f.act.trim(),description:f.desc.trim(),categoryId:+f.cat,areaId:+f.area,venue:f.venue.trim(),startsAt:f.d+"T"+f.tm+":00+02:00",tiers,poster,organiserId:f.org||undefined}});
 await load(true);admin()}catch(x){er.textContent=x.message;sb.disabled=false;sb.textContent="Publish event"}};
-lst();evl();pay()}
+const pf=document.getElementById("pf");
+if(pf)pf.onsubmit=async ev=>{ev.preventDefault();const f=Object.fromEntries(new FormData(pf)),m=document.getElementById("pe2");m.className="err";m.textContent="";
+try{await api("/admin/password",{method:"POST",body:{current:f.cur,password:f.nw}});pf.reset();m.className="ok";m.textContent="Password changed."}catch(x){m.textContent=x.message}};
+lst();evl();if(su){pay();orgs()}}
+async function orgs(){const el=document.getElementById("orgs");if(!el)return;let L;try{L=await api("/admin/organisers")}catch(e){el.innerHTML=`<p class="err">${esc(e.message)}</p>`;return}
+const fo=document.getElementById("fo");if(fo){const cur=fo.value;fo.innerHTML=`<option value="">Kasi Tickets (you)</option>`+L.filter(o=>o.status==="active").map(o=>`<option value="${o.id}">${esc(o.name)}</option>`).join("");fo.value=cur}
+el.innerHTML=`<h3>Organisers</h3><p class="meta">Venues and promoters you invite. Each one sees and edits only their own events.</p>`+(L.length?L.map(o=>`<div class="row" style="gap:12px;flex-wrap:wrap"><span><b>${esc(o.name)}</b> ${o.status==="suspended"?'<span class="low">Suspended</span>':""}<br><span class="meta">${esc(o.email)}${o.phone?", "+esc(o.phone):""}, ${o.events} event(s)</span></span><span><button class="btn alt" type="button" data-os="${o.id}" data-to="${o.status==="active"?"suspended":"active"}" style="padding:6px 14px">${o.status==="active"?"Suspend":"Activate"}</button> <button class="btn alt" type="button" data-op="${o.id}" style="padding:6px 14px">New password</button></span></div>`).join(""):`<p class="note">No organisers yet.</p>`)+
+`<div id="oc"></div><form class="f" id="of" style="margin-top:14px"><div class="two"><label>Name<input name="name"></label><label>Email<input name="email" type="email"></label></div><label>Phone (optional)<input name="phone"></label><p class="err" id="oe"></p><button class="btn" type="submit">Create organiser</button></form>`;
+const cred=(who,pw)=>{document.getElementById("oc").innerHTML=`<div class="panel" style="background:#F8F0FB;margin:12px 0"><b>${esc(who)}</b><p style="margin:6px 0">Temporary password, shown once. Copy it now: <b class="ref">${esc(pw)}</b> <button class="btn alt" type="button" data-copy="${esc(pw)}" style="padding:4px 12px">Copy</button></p><p class="note">Send it to them privately. They can change it after logging in.</p></div>`};
+el.onclick=async ev=>{const b=ev.target.closest("button[data-os],button[data-op]");if(!b)return;const oe=document.getElementById("oe");oe.textContent="";
+try{if(b.dataset.os){await api("/admin/organisers/"+b.dataset.os,{method:"PATCH",body:{status:b.dataset.to}});await orgs()}
+else{const r=await api("/admin/organisers/"+b.dataset.op,{method:"PATCH",body:{resetPassword:true}});cred("New password",r.tempPassword)}}catch(x){oe.textContent=x.message}};
+document.getElementById("of").onsubmit=async ev=>{ev.preventDefault();const f=Object.fromEntries(new FormData(ev.target)),oe=document.getElementById("oe");oe.textContent="";
+try{const r=await api("/admin/organisers",{method:"POST",body:{name:f.name,email:f.email,phone:f.phone||undefined}});await orgs();cred(r.name+" ("+r.email+")",r.tempPassword)}catch(x){oe.textContent=x.message}}}
 async function gate(after=admin){
-if(ss(TOK)){try{await load(true);return after()}catch(e){}}
-document.getElementById("app").innerHTML=`<div class="big" style="max-width:420px;margin:40px auto"><h2>Staff login</h2><p class="lead">This area is for Kasi Tickets staff only.</p><form class="f" id="lf"><label>Password<input type="password" id="pw" autocomplete="current-password"></label><p class="err" id="er"></p><button class="btn" type="submit">Log in</button></form></div>`;
+if(ss(TOK)){try{S.me=await api("/admin/me");await load(true);return after()}catch(e){}}
+document.getElementById("app").innerHTML=`<div class="big" style="max-width:420px;margin:40px auto"><h2>Staff login</h2><p class="lead">For Kasi Tickets staff and event organisers.</p><form class="f" id="lf"><label>Email<input type="email" id="em" autocomplete="username" placeholder="Main admin: leave empty"></label><label>Password<input type="password" id="pw" autocomplete="current-password"></label><p class="err" id="er"></p><button class="btn" type="submit">Log in</button></form></div>`;
 document.getElementById("lf").onsubmit=async ev=>{ev.preventDefault();const er=document.getElementById("er");er.textContent="";
-try{const r=await api("/admin/login",{method:"POST",body:{password:document.getElementById("pw").value}});try{sessionStorage.setItem(TOK,r.token)}catch(x){}await load(true);after()}catch(x){er.textContent=x.message}}}
+try{const em=document.getElementById("em").value.trim(),r=await api("/admin/login",{method:"POST",body:{password:document.getElementById("pw").value,...(em?{email:em}:{})}});try{sessionStorage.setItem(TOK,r.token)}catch(x){}S.me=await api("/admin/me");await load(true);after()}catch(x){er.textContent=x.message}}}
 let cam={stream:null,timer:null};
 function stopCam(){clearInterval(cam.timer);cam.timer=null;if(cam.stream){cam.stream.getTracks().forEach(t=>t.stop());cam.stream=null}}
 function beep(ok){try{const a=new(window.AudioContext||window.webkitAudioContext)(),o=a.createOscillator(),g=a.createGain();o.frequency.value=ok?880:220;g.gain.value=.15;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+(ok?.12:.4))}catch(e){}}

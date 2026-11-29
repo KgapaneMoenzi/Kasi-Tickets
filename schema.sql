@@ -76,3 +76,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS orders_reference_idx ON orders (reference) WHE
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS checkout_id text;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS checkout_url text;
 CREATE UNIQUE INDEX IF NOT EXISTS orders_checkout_idx ON orders (checkout_id) WHERE checkout_id IS NOT NULL;
+
+-- Organiser accounts (created by the main admin) and who owns each event
+CREATE TABLE IF NOT EXISTS organisers (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name          text NOT NULL,
+  email         text NOT NULL,
+  phone         text,
+  password_hash text NOT NULL,
+  status        text NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended')),
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS organisers_email_idx ON organisers (lower(email));
+ALTER TABLE events ADD COLUMN IF NOT EXISTS organiser_id uuid REFERENCES organisers(id) ON DELETE RESTRICT;
+CREATE INDEX IF NOT EXISTS events_organiser_idx ON events (organiser_id);
