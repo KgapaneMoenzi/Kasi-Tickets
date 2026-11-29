@@ -1,0 +1,98 @@
+# Kasi Tickets API
+
+Node.js + Express backend for Kasi Tickets, using Neon (PostgreSQL).
+
+## 1. Set up Neon
+
+1. Create a free project at https://neon.tech.
+2. Click **Connect** and copy the **pooled** connection string (the host contains `-pooler`).
+3. Copy `.env.example` to `.env` and fill in:
+   - `DATABASE_URL`: the Neon string
+   - `ADMIN_PASSWORD`: your admin password
+   - `JWT_SECRET`: run `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
+
+## 2. Run it
+
+```bash
+npm install
+npm run migrate   # creates or updates the tables in Neon (safe to run again)
+npm run dev       # starts the API and the website together
+```
+
+Open **http://localhost:4000** for the website. The API lives at the same address under `/api`.
+
+- Buyers: the Events and My tickets pages.
+- Staff: add `#staff` to the address (http://localhost:4000/#staff) and log in with your `ADMIN_PASSWORD`. There you add categories, areas and events (with poster images), cancel or delete events and see sales.
+- Check the API alone: `curl http://localhost:4000/api/health` should return `{"ok":true}`.
+
+The website files are in the `public` folder (`index.html`, `app.js`, `qrcode.js`). Edit them and refresh the browser.
+
+Ticket QR codes are real and contain the ticket code. Staff can type or scan the code into `POST /api/admin/scan`. Gate staff open **http://localhost:4000/#scan**, log in, choose the event, and scan QR codes with the phone camera or type the code. The screen shows ADMIT or DENIED and a live "checked in X of Y" count. The camera needs a secure (https) address, so on a phone it works once the site is online. Typing codes works everywhere.
+
+**Want sample events so the site is not empty?** Run `npm run seed`. It adds sample categories, areas and six events. Delete them from the admin when you add your own.
+
+## 3. Add your data (admin)
+
+```bash
+# log in, copy the token
+curl -X POST localhost:4000/api/admin/login -H 'content-type: application/json' -d '{"password":"YOUR_PASSWORD"}'
+
+TOKEN=paste-token-here
+curl -X POST localhost:4000/api/admin/categories -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"name":"Tavern night"}'
+curl -X POST localhost:4000/api/admin/areas -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"name":"Mamelodi"}'
+curl -X POST localhost:4000/api/admin/events -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{
+  "title":"Celebrity Night","featuring":"DJ Example","categoryId":1,"areaId":1,
+  "venue":"Your Tavern","startsAt":"2026-12-20T20:00:00+02:00","ageLimit":18,
+  "tiers":[{"name":"General","priceCents":8000,"capacity":200},{"name":"VIP","priceCents":15000,"capacity":30}]}'
+```
+
+Money is always in **cents** (R80 = 8000). Times need the South African offset `+02:00`.
+
+## Endpoints
+
+Public
+| Method | Path | What it does |
+|---|---|---|
+| GET | /api/meta | Category and area lists, plus the service fee |
+| GET | /api/events?category=&area=&q= | Upcoming published events with tickets remaining |
+| GET | /api/events/:id | One event |
+| POST | /api/orders | Reserve tickets for 15 minutes. Body: `eventId`, `items:[{ticketTypeId,qty}]`, `buyerName`, `buyerPhone`, `paymentMethod` |
+| POST | /api/orders/:id/pay | Demo only. Marks the order paid |
+| GET | /api/orders/:id/tickets | The buyer's tickets and codes |
+
+Admin (send `Authorization: Bearer <token>`)
+| Method | Path | What it does |
+|---|---|---|
+| POST | /api/admin/login | Returns a 12 hour token |
+| POST / DELETE | /api/admin/categories, /areas | Add or remove (refused while events use it) |
+| GET / POST | /api/admin/events | List all or create with ticket types |
+| PATCH | /api/admin/events/:id | `{"status":"draft"|"published"|"cancelled"}` |
+| DELETE | /api/admin/events/:id | Only if no tickets were ever reserved |
+| POST | /api/admin/scan | `{code, eventId?}` for the gate. Results: ok, already_used, invalid, wrong_event, not_paid, void |
+
+## How it protects you
+
+- **No overselling.** Tickets are reserved with an atomic SQL update, and the database also has a hard `sold <= capacity` rule. Tested with five buyers racing for the last ticket.
+- **Tickets work once.** Scanning marks the ticket used in a single step, so a screenshot copy is refused.
+- **Unpaid holds expire** after 15 minutes and the tickets go back on sale.
+- Rate limits on login and ordering, input validation, CORS locked to `ALLOWED_ORIGINS`.
+
+## Taking payments by bank transfer (EFT, no payment provider)
+
+Set `PAYMENTS_MODE=eft` and fill in the `BANK_*` lines in `.env`. At checkout the buyer gets your bank details and a unique reference like `KT482913`, pays from their banking app, and their order waits as "pending". Tickets are held for `EFT_HOLD_HOURS` (default 12).
+
+Confirm payments in the admin (`/#staff`), in the **Payments** panel:
+- **Mark paid** confirms one order. Do this only when the money is visible in your bank account.
+- **Import bank statement**: upload the CSV from your bank. It finds each `KT######` reference, compares the amount, and shows what it will confirm before anything changes. Amounts that are too low, unknown references and already-paid orders are flagged, not confirmed.
+- If money arrives after the hold expired, the tickets are taken back automatically if still available. If they sold out meanwhile, the order is flagged so you can refund the buyer.
+
+Never confirm from a screenshot or an SMS. Only trust your bank account.
+
+## Before you go live
+
+1. **Real payments.** Pick a provider (PayFast, Peach Payments, Ozow). Create the payment when the order is made, and when the provider's webhook confirms it (verify the signature), call `markOrderPaid(orderId, providerRef)` from `src/orders.js`. Then set `PAYMENTS_MODE=live` to switch off the demo route.
+2. **Late payments.** If money arrives after a hold expired, `markOrderPaid` returns a 409. Decide how to handle it (refund or re-reserve).
+3. **Refunds.** Cancelling an event does not refund anyone yet. Do it through your provider and set the order to `refunded`.
+4. **Hosting.** Use a server that stays running (Render, Railway, Fly.io), because the hold-expiry timer needs it. On serverless hosting, call `expirePending()` from a scheduled job instead.
+5. **Privacy (POPIA).** You store buyer names and phone numbers. Keep them private, only collect what you need, and add a privacy notice.
+6. Use a strong `ADMIN_PASSWORD`, serve only over HTTPS, and never commit `.env`.
