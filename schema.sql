@@ -90,3 +90,32 @@ CREATE TABLE IF NOT EXISTS organisers (
 CREATE UNIQUE INDEX IF NOT EXISTS organisers_email_idx ON organisers (lower(email));
 ALTER TABLE events ADD COLUMN IF NOT EXISTS organiser_id uuid REFERENCES organisers(id) ON DELETE RESTRICT;
 CREATE INDEX IF NOT EXISTS events_organiser_idx ON events (organiser_id);
+
+-- Fees and payouts: each organiser has fee terms, each event keeps a snapshot of the terms it was created under
+ALTER TABLE organisers ADD COLUMN IF NOT EXISTS fee_percent numeric(5,2) NOT NULL DEFAULT 5;
+ALTER TABLE organisers ADD COLUMN IF NOT EXISTS fee_min_cents int NOT NULL DEFAULT 200;
+ALTER TABLE organisers ADD COLUMN IF NOT EXISTS free_events_left int NOT NULL DEFAULT 1;
+ALTER TABLE organisers ADD COLUMN IF NOT EXISTS payout_details text;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS fee_percent numeric(5,2) NOT NULL DEFAULT 0;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS fee_min_cents int NOT NULL DEFAULT 0;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS fee_waived boolean NOT NULL DEFAULT false;
+
+-- Manual corrections to what a venue is owed (refunds, chargebacks, goodwill). Negative = deduct.
+CREATE TABLE IF NOT EXISTS event_adjustments (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_id     uuid NOT NULL REFERENCES events(id) ON DELETE RESTRICT,
+  amount_cents int  NOT NULL CHECK (amount_cents <> 0),
+  note         text NOT NULL,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS event_adjustments_event_idx ON event_adjustments (event_id);
+
+-- Money actually paid out to venues
+CREATE TABLE IF NOT EXISTS payouts (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_id     uuid NOT NULL REFERENCES events(id) ON DELETE RESTRICT,
+  amount_cents int  NOT NULL CHECK (amount_cents > 0),
+  note         text,
+  paid_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS payouts_event_idx ON payouts (event_id);

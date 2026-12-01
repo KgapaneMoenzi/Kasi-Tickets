@@ -15,7 +15,7 @@ r.get('/meta', async (_req, res) => {
     q('SELECT id, name FROM categories ORDER BY name'),
     q('SELECT id, name FROM areas ORDER BY name'),
   ]);
-  res.json({ categories: c.rows, areas: a.rows, feeCents: Number(process.env.FEE_CENTS ?? 600), paymentsMode: isDemo() ? 'demo' : 'live', methods: activeMethods() });
+  res.json({ categories: c.rows, areas: a.rows, feeCents: Number(process.env.FEE_CENTS ?? 0), paymentsMode: isDemo() ? 'demo' : 'live', methods: activeMethods() });
 });
 
 r.get('/events', async (req, res) => {

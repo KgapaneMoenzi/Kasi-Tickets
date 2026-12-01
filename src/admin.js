@@ -6,6 +6,7 @@ import { listEvents } from './events.js';
 import { checkPassword, signToken, requireUser, requireSuper, hashPassword, verifyPassword } from './auth.js';
 import { HttpError, isUuid, text, int } from './util.js';
 import { listPendingOrders, markOrderPaid, matchStatement } from './orders.js';
+import { settlements, addAdjustment, recordPayout } from './settlement.js';
 
 const r = Router();
 // 10 login attempts per 15 minutes per address. LOGIN_LIMIT exists only so automated tests can raise it.
@@ -16,6 +17,11 @@ const DUMMY_HASH = await hashPassword(crypto.randomBytes(8).toString('hex'));
 const TEMP_CHARS = 'abcdefghjkmnpqrstuvwxyzACDEFGHJKLMNPQRTUVWXYZ2346789';
 const tempPassword = () => Array.from(crypto.randomBytes(12), (b) => TEMP_CHARS[b % TEMP_CHARS.length]).join('');
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const num = (v, name, min, max) => {
+  const n = Number(v);
+  if (v === '' || v === null || !Number.isFinite(n) || n < min || n > max) throw new HttpError(400, `${name} must be between ${min} and ${max}.`);
+  return n;
+};
 
 // Main admin logs in with just the password. An organiser logs in with email and password.
 r.post('/login', loginLimit, async (req, res) => {
@@ -78,6 +84,8 @@ for (const [path, table, label] of [['categories', 'categories', 'Category'], ['
 // Organiser accounts: main admin only, invite-only
 r.get('/organisers', requireSuper, async (_req, res) => res.json((await q(
   `SELECT o.id, o.name, o.email, o.phone, o.status, o.created_at AS "createdAt",
+          o.fee_percent::float AS "feePercent", o.fee_min_cents AS "feeMinCents",
+          o.free_events_left AS "freeEvents", o.payout_details AS "payoutDetails",
           (SELECT count(*)::int FROM events e WHERE e.organiser_id = o.id) AS events
    FROM organisers o ORDER BY o.created_at`)).rows));
 
@@ -87,11 +95,17 @@ r.post('/organisers', requireSuper, async (req, res) => {
   const email = text(b.email, 'Email', { max: 120 });
   if (!EMAIL.test(email)) throw new HttpError(400, 'Enter a valid email address.');
   const phone = text(b.phone, 'Phone', { optional: true, max: 20 });
+  // Default terms: 5% with a R2 minimum per paid ticket, and the first event free
+  const pct = b.feePercent == null ? 5 : num(b.feePercent, 'Fee percent', 0, 30);
+  const min = b.feeMinCents == null ? 200 : Math.round(num(b.feeMinCents, 'Minimum fee', 0, 10000));
+  const free = b.freeEvents == null ? 1 : Math.round(num(b.freeEvents, 'Free events', 0, 50));
+  const details = text(b.payoutDetails, 'Payout details', { optional: true, max: 300 });
   const pw = tempPassword();
   try {
     const out = await q(
-      `INSERT INTO organisers (name, email, phone, password_hash) VALUES ($1,$2,$3,$4) RETURNING id, name, email`,
-      [name, email, phone, await hashPassword(pw)]);
+      `INSERT INTO organisers (name, email, phone, password_hash, fee_percent, fee_min_cents, free_events_left, payout_details)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, name, email`,
+      [name, email, phone, await hashPassword(pw), pct, min, free, details]);
     res.status(201).json({ ...out.rows[0], tempPassword: pw });
   } catch (e) {
     if (e.code === '23505') throw new HttpError(409, 'That email already has an account.');
@@ -114,6 +128,16 @@ r.patch('/organisers/:id', requireSuper, async (req, res) => {
     const u = await q('UPDATE organisers SET password_hash = $2 WHERE id = $1 RETURNING id', [req.params.id, await hashPassword(pw)]);
     if (!u.rowCount) throw new HttpError(404, 'Organiser not found.');
     out.tempPassword = pw;
+  }
+  const sets = [], vals = [req.params.id];
+  const add = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
+  if (b.feePercent !== undefined) add('fee_percent', num(b.feePercent, 'Fee percent', 0, 30));
+  if (b.feeMinCents !== undefined) add('fee_min_cents', Math.round(num(b.feeMinCents, 'Minimum fee', 0, 10000)));
+  if (b.freeEvents !== undefined) add('free_events_left', Math.round(num(b.freeEvents, 'Free events', 0, 50)));
+  if (b.payoutDetails !== undefined) add('payout_details', text(b.payoutDetails, 'Payout details', { optional: true, max: 300 }));
+  if (sets.length) {
+    const u = await q(`UPDATE organisers SET ${sets.join(', ')} WHERE id = $1 RETURNING id`, vals);
+    if (!u.rowCount) throw new HttpError(404, 'Organiser not found.');
   }
   res.json(out);
 });
@@ -150,9 +174,20 @@ r.post('/events', async (req, res) => {
 
   try {
     const id = await tx(async (c) => {
+      // Save the organiser's fee terms on the event, so later changes never alter an old event.
+      // An organiser's first event(s) can be free of our fee.
+      let terms = [0, 0, false];
+      if (data[9]) {
+        const t = await c.query('SELECT fee_percent, fee_min_cents, free_events_left FROM organisers WHERE id = $1 FOR UPDATE', [data[9]]);
+        if (!t.rowCount) throw new HttpError(400, 'That organiser does not exist.');
+        const waived = t.rows[0].free_events_left > 0;
+        if (waived) await c.query('UPDATE organisers SET free_events_left = free_events_left - 1 WHERE id = $1', [data[9]]);
+        terms = [t.rows[0].fee_percent, t.rows[0].fee_min_cents, waived];
+      }
       const e = await c.query(
-        `INSERT INTO events (title, featuring, description, category_id, area_id, venue, starts_at, age_limit, poster, organiser_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, data);
+        `INSERT INTO events (title, featuring, description, category_id, area_id, venue, starts_at, age_limit, poster, organiser_id,
+                            fee_percent, fee_min_cents, fee_waived)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`, [...data, ...terms]);
       for (const t of tiers)
         await c.query(`INSERT INTO ticket_types (event_id, name, price_cents, capacity) VALUES ($1,$2,$3,$4)`,
           [e.rows[0].id, t.name, t.price, t.cap]);
@@ -178,12 +213,31 @@ r.patch('/events/:id', async (req, res) => {
 r.delete('/events/:id', async (req, res) => {
   await ownsEvent(req.user, req.params.id);
   try {
+    const ev = (await q('SELECT fee_waived, organiser_id FROM events WHERE id = $1', [req.params.id])).rows[0];
     await q(`DELETE FROM events WHERE id = $1`, [req.params.id]);
+    // Deleting an event that sold nothing gives the organiser their free-event slot back
+    if (ev?.fee_waived && ev.organiser_id) await q('UPDATE organisers SET free_events_left = free_events_left + 1 WHERE id = $1', [ev.organiser_id]);
   } catch (e) {
     if (e.code === '23503') throw new HttpError(409, 'This event has tickets. Cancel it instead of deleting it.');
     throw e;
   }
   res.status(204).end();
+});
+
+// What each venue is owed. Organisers see their own, the main admin sees all and records payouts.
+r.get('/settlements', async (req, res) =>
+  res.json(await settlements({ organiserId: req.user.role === 'organiser' ? req.user.id : undefined })));
+
+r.post('/events/:id/adjustments', requireSuper, async (req, res) => {
+  if (!isUuid(req.params.id)) throw new HttpError(404, 'Event not found.');
+  const amount = int(req.body?.amountCents, 'Amount', { min: -100_000_000, max: 100_000_000 });
+  if (amount === 0) throw new HttpError(400, 'Amount cannot be zero.');
+  res.status(201).json(await addAdjustment(req.params.id, amount, text(req.body?.note, 'Reason', { max: 200 })));
+});
+
+r.post('/events/:id/payout', requireSuper, async (req, res) => {
+  if (!isUuid(req.params.id)) throw new HttpError(404, 'Event not found.');
+  res.json(await recordPayout(req.params.id, { early: req.body?.early === true, note: text(req.body?.note, 'Note', { optional: true, max: 200 }) }));
 });
 
 // Bank transfer payments: main admin only, because the money lands in the main account

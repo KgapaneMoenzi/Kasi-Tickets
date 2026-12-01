@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { q, tx, pool } from './db.js';
 import { HttpError, ticketCode } from './util.js';
 
-const FEE_CENTS = Number(process.env.FEE_CENTS ?? 600);
+const FEE_CENTS = Number(process.env.FEE_CENTS ?? 0);
 const HOLD_MINUTES = 15;
 const EFT_HOLD_HOURS = Number(process.env.EFT_HOLD_HOURS ?? 12); // bank transfers need longer
 

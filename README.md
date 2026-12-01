@@ -86,6 +86,19 @@ Organiser accounts are **invite-only**. In the Organisers panel, enter a name an
 
 Money from all events still lands in your account, so keep records of what you owe each organiser. Passwords are stored hashed (scrypt), never in plain text. Login is limited to 10 attempts per 15 minutes per address.
 
+## Fees and venue payouts
+
+**Pricing:** organisers pay **5% of ticket sales with a R2 minimum per paid ticket**. Buyers pay only the ticket price (`FEE_CENTS=0`). Free tickets, and cash sales at the door, cost nothing. A venue's **first event is free of our fee** by default.
+
+Each organiser has their own terms (fee %, minimum, free events left, payout details), set in the admin under **Organisers**. The terms are saved on each event when it is created, so changing them later only affects new events. Events created before this feature have no fee.
+
+**Payouts:** the admin's **Venue payouts** panel lists every event with ticket sales, our fee, adjustments, what is already paid and what is owed. An event becomes **due the next business day after its event day** (South African time; public holidays are not considered). Click **Mark paid** after you have transferred the money, or **Pay early** for a trusted venue. Organisers see the same statement, read-only.
+
+- **Refunds and chargebacks:** add an **adjustment** (a negative amount with a reason) and it comes off what the venue is owed. A positive adjustment adds to it.
+- **Cancelled events:** no fee and nothing owed. Refund the buyers yourself (in the Yoco Portal or your bank), then no payout is possible for that event.
+- Only paid orders count. Unpaid and expired orders are ignored.
+- If an adjustment after a payout leaves the venue owing you, the statement shows "Venue owes us".
+
 ## Taking payments by bank transfer (EFT, no payment provider)
 
 Set `PAYMENTS_MODE=eft` and fill in the `BANK_*` lines in `.env`. At checkout the buyer gets your bank details and a unique reference like `KT482913`, pays from their banking app, and their order waits as "pending". Tickets are held for `EFT_HOLD_HOURS` (default 12).
